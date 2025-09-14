@@ -1,0 +1,63 @@
+x-airflow-env: &airflow_env
+  AIRFLOW__CORE__EXECUTOR: LocalExecutor
+  AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+  AIRFLOW__CORE__FERNET_KEY: "${FERNET_KEY}"
+  AIRFLOW__WEBSERVER__SECRET_KEY: "${SECRET_KEY}"
+
+services:
+  postgres:
+    image: postgres:14
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+  airflow-init:
+    image: airflow-spark:2.9.3-3.3.0
+    build: .
+    entrypoint: /bin/bash
+    # user: "0:0"  <-- ВИДАЛИТИ, хай за замовчуванням (airflow)
+    environment: *airflow_env
+    command: >
+      -lc "airflow db init &&
+           airflow users create --username admin --password admin
+                                --firstname admin --lastname admin
+                                --role Admin --email admin@example.com"
+    depends_on: [postgres]
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ../data:/opt/bitnami/spark/data
+
+  airflow-webserver:
+    image: airflow-spark:2.9.3-3.3.0
+    environment:
+      <<: *airflow_env
+      # Пріоритетно використовуємо spark 3.3.0 з /opt/spark/bin
+      PATH: "/opt/spark/bin:/usr/local/bin:/usr/bin:/bin:/home/airflow/.local/bin"
+    ports: ["8082:8080"]
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ../data:/opt/bitnami/spark/data
+    depends_on: [postgres, airflow-init]
+    command: webserver
+
+  airflow-scheduler:
+    image: airflow-spark:2.9.3-3.3.0
+    environment:
+      <<: *airflow_env
+      PATH: "/opt/spark/bin:/usr/local/bin:/usr/bin:/bin:/home/airflow/.local/bin"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ../data:/opt/bitnami/spark/data
+    depends_on: [postgres, airflow-init]
+    command: scheduler
+
+volumes:
+  pgdata:
+
+networks:
+  default:
+    external: true
+    name: spark-cluster_default   # <— підстав свою мережу Spark (див. `docker network ls`)
